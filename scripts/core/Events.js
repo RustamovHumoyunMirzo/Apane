@@ -1,170 +1,315 @@
-import { renderLayout } from "./Renderer.js";
-import { getDropZone, buildSplit } from "../utils/drag.js";
-import { GhostOverlay } from "./GhostManager.js";
-import { Node, Stack } from "./CoreLayout.js";
+import { getDropZone, getStackInsertIndex, getTabInsertMarkerPosition } from "../utils/drag.js";
+
+function attachEvents(container, layout) {
+    const onClick = (event) => {
+        const closeButton = event.target.closest("[data-close-tab]");
+        if (closeButton) {
+            event.stopPropagation();
+            layout.closeTab(closeButton.dataset.closeTab);
+            return;
+        }
+
+        const tab = event.target.closest(".tab");
+        if (tab) {
+            layout.activateTab(tab.dataset.tabId);
+            return;
+        }
+
+        const pane = event.target.closest(".pane--stack");
+        if (pane) {
+            layout.focusedNodeId = pane.dataset.id;
+            layout.render();
+        }
+    };
+
+    container.addEventListener("click", onClick);
+
+    return () => {
+        container.removeEventListener("click", onClick);
+    };
+}
 
 function attachResize(container, layout) {
-    let active = null;
+    let activeResize = null;
 
-    container.addEventListener("pointerdown", (e) => {
-        const splitter = e.target.closest(".splitter");
+    const onPointerDown = (event) => {
+        const splitter = event.target.closest(".splitter");
         if (!splitter) return;
 
-        const parent = layout.registry.getNode(splitter.dataset.parentId);
+        const parent = layout.getNode(splitter.dataset.parentId);
         const index = Number(splitter.dataset.index);
+        const left = parent?.children[index];
+        const right = parent?.children[index + 1];
 
-        const a = parent.children[index];
-        const b = parent.children[index + 1];
+        if (!parent || !left || !right) return;
 
         const rect = splitter.parentElement.getBoundingClientRect();
 
-        active = {
+        activeResize = {
             parent,
-            a,
-            b,
+            left,
+            right,
+            index,
             isRow: parent.direction === "row",
             size: parent.direction === "row" ? rect.width : rect.height,
-            startX: e.clientX,
-            startY: e.clientY,
-            aW: a.weight,
-            bW: b.weight
+            startX: event.clientX,
+            startY: event.clientY,
+            leftSize: left.size,
+            rightSize: right.size
         };
 
-        document.body.style.cursor = active.isRow ? "col-resize" : "row-resize";
-        e.preventDefault();
-    });
+        document.body.style.cursor = activeResize.isRow ? "col-resize" : "row-resize";
+        document.body.classList.add("apane-resizing");
+        event.preventDefault();
+    };
 
-    window.addEventListener("pointermove", (e) => {
-        if (!active) return;
+    const onPointerMove = (event) => {
+        if (!activeResize) return;
 
-        const delta = active.isRow
-            ? e.clientX - active.startX
-            : e.clientY - active.startY;
+        const delta = activeResize.isRow
+            ? event.clientX - activeResize.startX
+            : event.clientY - activeResize.startY;
 
-        const ratio = delta / active.size;
+        const ratioDelta = delta / Math.max(activeResize.size, 1);
+        const total = activeResize.leftSize + activeResize.rightSize;
+        const axis = activeResize.isRow ? "row" : "column";
+        const leftMin = Math.max(0, Math.min(layout.getMinSizeForAxis(activeResize.left, axis), total));
+        const rightMin = Math.max(0, Math.min(layout.getMinSizeForAxis(activeResize.right, axis), total));
 
-        const MIN = 0.05;
+        if (leftMin + rightMin >= total) {
+            return;
+        }
 
-        let a = active.aW + ratio;
-        let b = active.bW - ratio;
+        let nextLeft = activeResize.leftSize + ratioDelta;
+        let nextRight = activeResize.rightSize - ratioDelta;
 
-        if (a < MIN || b < MIN) return;
+        if (nextLeft < leftMin) {
+            nextLeft = leftMin;
+            nextRight = total - leftMin;
+        }
 
-        const total = a + b;
+        if (nextRight < rightMin) {
+            nextRight = rightMin;
+            nextLeft = total - rightMin;
+        }
 
-        active.a.weight = a / total;
-        active.b.weight = b / total;
+        activeResize.left.size = nextLeft / total;
+        activeResize.right.size = nextRight / total;
 
-        renderLayout(layout, container);
-    });
+        layout.render();
+    };
 
-    window.addEventListener("pointerup", () => {
-        if (!active) return;
-
-        layout.normalize();
-        active = null;
+    const stopResize = () => {
+        if (!activeResize) return;
+        activeResize = null;
         document.body.style.cursor = "";
-    });
-}
+        document.body.classList.remove("apane-resizing");
+        layout.render();
+    };
 
-function attachEvents(container, layout) {
+    container.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", stopResize);
 
-    container.addEventListener("click", (e) => {
-        const tabEl = e.target.closest(".tab");
-        if (!tabEl) return;
-
-        const paneEl = e.target.closest(".pane");
-        const node = layout.registry.getNode(paneEl.dataset.id);
-
-        if (!node?.isStack()) return;
-
-        node.stack.activeTabId = tabEl.dataset.tabId;
-
-        renderLayout(layout, container);
-    });
-
-    container.addEventListener("mousedown", (e) => {
-        const pane = e.target.closest(".pane");
-        if (!pane) return;
-
-        container.querySelectorAll(".pane.is-focused")
-            .forEach(p => p.classList.remove("is-focused"));
-
-        pane.classList.add("is-focused");
-    });
+    return () => {
+        container.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", stopResize);
+    };
 }
 
 function attachDragAndDrop(container, layout) {
-    const ghost = new GhostOverlay(container);
+    const overlay = document.createElement("div");
+    overlay.className = "ghost-preview hidden";
+    document.body.appendChild(overlay);
+
+    const dragPreview = document.createElement("div");
+    dragPreview.className = "tab-drag-preview hidden";
+    document.body.appendChild(dragPreview);
+
+    const insertMarker = document.createElement("div");
+    insertMarker.className = "tab-insert-marker hidden";
+    document.body.appendChild(insertMarker);
+
     let drag = null;
 
-    container.addEventListener("pointerdown", (e) => {
-        const tabEl = e.target.closest(".tab");
-        if (!tabEl) return;
+    const onPointerDown = (event) => {
+        if (event.target.closest("[data-close-tab]")) return;
 
-        const paneEl = e.target.closest(".pane");
-        const node = layout.registry.getNode(paneEl.dataset.id);
+        const tab = event.target.closest(".tab");
+        if (!tab) return;
+        if (event.button !== 0) return;
 
+        const pane = event.target.closest(".pane--stack");
+        const node = pane ? layout.getNode(pane.dataset.id) : null;
         if (!node?.isStack()) return;
 
-        const tabId = tabEl.dataset.tabId;
+        tab.setPointerCapture?.(event.pointerId);
+        event.preventDefault();
 
         drag = {
-            tabId,
-            fromNode: node,
-            fromIndex: node.stack.tabs.findIndex(t => t.id === tabId)
+            tabId: tab.dataset.tabId,
+            sourceNodeId: node.id,
+            pointerId: event.pointerId,
+            originX: event.clientX,
+            originY: event.clientY,
+            offsetX: event.clientX - tab.getBoundingClientRect().left,
+            offsetY: event.clientY - tab.getBoundingClientRect().top,
+            active: false,
+            placement: "center",
+            targetNodeId: node.id,
+            insertIndex: node.stack.tabs.findIndex((item) => item.id === tab.dataset.tabId),
+            sourceTabElement: tab
         };
-    });
+    };
 
-    container.addEventListener("pointermove", (e) => {
+    const onPointerMove = (event) => {
         if (!drag) return;
 
-        const el = document.elementFromPoint(e.clientX, e.clientY)?.closest(".pane");
-        if (!el) return;
+        const distance = Math.abs(event.clientX - drag.originX) + Math.abs(event.clientY - drag.originY);
+        if (!drag.active && distance < 6) return;
 
-        const node = layout.registry.getNode(el.dataset.id);
-        const { zone } = getDropZone(e, el);
-
-        ghost.show(el.getBoundingClientRect(), zone);
-
-        drag.target = node;
-        drag.zone = zone;
-    });
-
-    container.addEventListener("pointerup", (e) => {
-        if (!drag) return;
-
-        const targetEl = document.elementFromPoint(e.clientX, e.clientY)?.closest(".pane");
-        if (!targetEl) return;
-
-        const target = layout.registry.getNode(targetEl.dataset.id);
-        if (!target) return;
-
-        const fromTabs = drag.fromNode.stack.tabs;
-
-        const fromIndex = fromTabs.findIndex(t => t.id === drag.tabId);
-        const [tab] = fromTabs.splice(fromIndex, 1);
-        if (!tab) return;
-
-        drag.fromNode.stack.removeTab(tab.id);
-
-        if (target.isStack()) {
-            const targetTabs = target.stack.tabs;
-
-            let insertIndex = targetTabs.length;
-
-            if (drag.zone === "top" || drag.zone === "left") {
-                insertIndex = 0;
-            }
-
-            targetTabs.splice(insertIndex, 0, tab);
+        if (!drag.active) {
+            drag.active = true;
+            drag.sourceTabElement?.classList.add("is-drag-source");
+            syncDragPreview(dragPreview, drag.sourceTabElement);
         }
 
-        drag = null;
-        ghost.hide();
+        document.body.classList.add("apane-dragging");
+        positionDragPreview(dragPreview, event.clientX - drag.offsetX, event.clientY - drag.offsetY);
 
-        renderLayout(layout, container);
-    });
+        const targetPane = document.elementFromPoint(event.clientX, event.clientY)?.closest(".pane--stack");
+        if (!targetPane) {
+            hideDropIndicators(overlay, insertMarker);
+            return;
+        }
+
+        const targetNode = layout.getNode(targetPane.dataset.id);
+        if (!targetNode?.isStack()) return;
+
+        const tabsHost = targetPane.querySelector(".tabs");
+        const stackHost = targetPane.querySelector(".stack");
+        const { zone, rect } = getDropZone(event, targetPane, {
+            tabsElement: tabsHost
+        });
+        const placement = zone;
+        drag.targetNodeId = targetNode.id;
+        drag.placement = placement;
+
+        if (placement === "center") {
+            drag.insertIndex = getStackInsertIndex(event, stackHost);
+            showInsertMarker(insertMarker, tabsHost, drag.insertIndex);
+            overlay.className = "ghost-preview hidden";
+        } else {
+            drag.insertIndex = undefined;
+            insertMarker.className = "tab-insert-marker hidden";
+            insertMarker.style.left = "";
+            insertMarker.style.top = "";
+            insertMarker.style.height = "";
+            overlay.className = `ghost-preview ${placement}`;
+            overlay.style.left = `${rect.left}px`;
+            overlay.style.top = `${rect.top}px`;
+            overlay.style.width = `${rect.width}px`;
+            overlay.style.height = `${rect.height}px`;
+        }
+    };
+
+    const finishDrag = (event) => {
+        if (!drag) return;
+
+        const wasActive = drag.active;
+        const sourceNodeId = drag.sourceNodeId;
+        const targetNodeId = drag.targetNodeId;
+        const placement = drag.placement;
+        const insertIndex = drag.insertIndex;
+        const tabId = drag.tabId;
+        const sourceTabElement = drag.sourceTabElement;
+        const pointerId = drag.pointerId;
+
+        drag = null;
+        resetDragPreview(overlay, dragPreview, insertMarker);
+        document.body.classList.remove("apane-dragging");
+        sourceTabElement?.classList.remove("is-drag-source");
+        sourceTabElement?.releasePointerCapture?.(pointerId);
+
+        if (!wasActive || !targetNodeId) return;
+
+        layout.moveTab(tabId ?? findActiveDragTabId(layout, sourceNodeId), targetNodeId, {
+            placement,
+            index: insertIndex
+        });
+    };
+
+    const cleanup = () => {
+        container.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", finishDrag);
+        window.removeEventListener("pointercancel", finishDrag);
+        overlay.remove();
+        dragPreview.remove();
+        insertMarker.remove();
+    };
+
+    container.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", finishDrag);
+    window.addEventListener("pointercancel", finishDrag);
+
+    return cleanup;
+}
+
+function findActiveDragTabId(layout, sourceNodeId) {
+    const node = layout.getNode(sourceNodeId);
+    return node?.stack?.activeTabId ?? node?.stack?.tabs[0]?.id ?? null;
+}
+
+function syncDragPreview(preview, sourceTabElement) {
+    if (!sourceTabElement) return;
+
+    preview.innerHTML = sourceTabElement.innerHTML;
+    preview.className = "tab-drag-preview";
+    preview.style.width = `${sourceTabElement.offsetWidth}px`;
+    preview.style.height = `${sourceTabElement.offsetHeight}px`;
+}
+
+function positionDragPreview(preview, left, top) {
+    preview.style.left = `${left}px`;
+    preview.style.top = `${top}px`;
+}
+
+function resetDragPreview(overlay, preview, insertMarker) {
+    hideDropIndicators(overlay, insertMarker);
+    preview.className = "tab-drag-preview hidden";
+    preview.innerHTML = "";
+    preview.style.left = "";
+    preview.style.top = "";
+    preview.style.width = "";
+    preview.style.height = "";
+}
+
+function hideDropIndicators(overlay, insertMarker) {
+    overlay.className = "ghost-preview hidden";
+    overlay.style.left = "";
+    overlay.style.top = "";
+    overlay.style.width = "";
+    overlay.style.height = "";
+    insertMarker.className = "tab-insert-marker hidden";
+    insertMarker.style.left = "";
+    insertMarker.style.top = "";
+    insertMarker.style.height = "";
+}
+
+function showInsertMarker(insertMarker, tabsElement, insertIndex) {
+    const position = getTabInsertMarkerPosition(tabsElement, insertIndex);
+    if (!position) {
+        insertMarker.className = "tab-insert-marker hidden";
+        return;
+    }
+
+    insertMarker.className = "tab-insert-marker";
+    insertMarker.style.left = `${position.left}px`;
+    insertMarker.style.top = `${position.top}px`;
+    insertMarker.style.height = `${position.height}px`;
 }
 
 export { attachEvents, attachResize, attachDragAndDrop };

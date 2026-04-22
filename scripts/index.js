@@ -1,10 +1,12 @@
+// import "../styles/index.css";
 import { getVersion } from "./utils/version.js";
-import { ApaneLayout, Node, Stack, Tab } from "./core/CoreLayout.js";
+import { ApaneLayout, Node, Stack, Tab, createApane } from "./core/CoreLayout.js";
 
 export {
-    getVersion,
     ApaneLayout,
     Node,
     Stack,
-    Tab
-}
+    Tab,
+    createApane,
+    getVersion
+};

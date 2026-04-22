@@ -1,246 +1,216 @@
-/* Test layout
-{
-  "root": {
-    "id": "root",
-    "type": "split",
-    "direction": "row",
-    "weight": 1,
-    "children": [
-      {
-        "id": "editor",
-        "type": "stack",
-        "weight": 1,
-        "stack": {
-          "id": "editor-stack",
-          "activeTabId": "tab1",
-          "tabs": [
-            { "id": "tab1", "title": "index.js" },
-            { "id": "tab2", "title": "app.js" }
-          ]
-        }
-      }
-    ]
-  }
-}
-*/
-
 import { renderLayout } from "./Renderer.js";
-import { attachDragAndDrop, attachEvents, attachResize } from "./Events.js";
+import { attachEvents, attachResize, attachDragAndDrop } from "./Events.js";
 
-class ApaneLayout {
-    constructor(element, root) {
-        if (!(element instanceof HTMLElement)) {
-            throw new Error("ApaneLayout: rootElement must be a DOM HTMLElement");
-        }
+const LAYOUT_VERSION = 2;
 
-        this.rootElement = element;
-        this.root = root;
-        this.registry = new Registry();
-        this.focusedNodeId = null;
-        this.contentRegistry = new ContentRegistry();
-
-        this.normalize();
-        this._rebuild();
-
-        renderLayout(this, this.rootElement);
-        attachEvents(this.rootElement, this);
-        attachResize(this.rootElement, this);
-        attachDragAndDrop(this.rootElement, this);
+function createId(prefix = "apane") {
+    if (globalThis.crypto?.randomUUID) {
+        return `${prefix}-${globalThis.crypto.randomUUID()}`;
     }
 
-    _rebuild() {
-        this.registry.clear();
+    return `${prefix}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
-        if (!this.root) return;
+class Tab {
+    constructor(id, title, contentKey, icon = null, isDirty = false, options = {}) {
+        if (!id) throw new Error("Tab: id is required");
+        if (!title) throw new Error("Tab: title is required");
 
-        this._indexNode(this.root, null);
+        const normalizedOptions = typeof options === "object" && options !== null ? options : {};
+
+        this.id = id;
+        this.title = title;
+        this.contentKey = typeof contentKey === "string" && contentKey.length > 0 ? contentKey : id;
+        this.icon = icon;
+        this.isDirty = Boolean(isDirty);
+        this.closable = normalizedOptions.closable ?? true;
+        this.closeIcon = normalizedOptions.closeIcon ?? null;
+        this.meta = normalizedOptions.meta ?? {};
     }
 
-    _indexNode(node, parent) {
-        if (!node) return;
-
-        node.parent = parent;
-        this.registry.registerNode(node);
-
-        if (node.isStack()) {
-            this.registry.registerStack(node.stack);
-
-            node.stack.tabs.forEach(tab => {
-                this.registry.registerTab(tab);
-            });
-        }
-
-        if (node.isSplit() && node.children) {
-            node.children.forEach(child => {
-                this._indexNode(child, node);
-            });
-        }
-    }
-
-    serialize() {
-        return JSON.stringify({
-            version: 1,
-            root: this._serializeNode(this.root)
-        }, null, 2);
-    }
-
-    _serializeNode(node) {
-        const base = {
-            id: node.id,
-            type: node.type,
-            weight: node.weight
-        };
-
-        if (node.isSplit()) {
-            return {
-                ...base,
-                direction: node.direction,
-                children: node.children.map(c => this._serializeNode(c))
-            };
-        }
-
-        return {
-            ...base,
-            stack: {
-                id: node.stack.id,
-                activeTabId: node.stack.activeTabId,
-                tabs: node.stack.tabs.map(t => ({
-                    id: t.id,
-                    title: t.title,
-                    icon: t.icon,
-                    isDirty: t.isDirty
-                }))
+    clone() {
+        return new Tab(
+            this.id,
+            this.title,
+            this.contentKey,
+            cloneRenderableValue(this.icon),
+            this.isDirty,
+            {
+                closable: this.closable,
+                closeIcon: cloneRenderableValue(this.closeIcon),
+                meta: { ...this.meta }
             }
-        };
-    }
-
-    static fromJSON(json) {
-        const data = typeof json === "string" ? JSON.parse(json) : json;
-
-        if (data.version !== 1) {
-            throw new Error("Unsupported layout version");
-        }
-
-        const root = this._deserializeNode(data.root);
-        return new ApaneLayout(root);
-    }
-
-    static _deserializeNode(data) {
-        if (data.type === "split") {
-            const node = new Node({
-                id: data.id,
-                type: "split",
-                direction: data.direction,
-                weight: data.weight
-            });
-
-            node.children = data.children.map(child => {
-                const c = this._deserializeNode(child);
-                c.parent = node;
-                return c;
-            });
-
-            return node;
-        }
-
-        const stack = new Stack(
-            data.stack.id,
-            data.stack.tabs.map(t => new Tab(
-                t.id,
-                t.title,
-                t.icon,
-                t.isDirty
-            ))
         );
-
-        stack.activeTabId = data.stack.activeTabId;
-
-        return new Node({
-            id: data.id,
-            type: "stack",
-            weight: data.weight,
-            stack
-        });
     }
 
-    normalize() {
-        this.root = this._cleanNode(this.root);
-
-        if (!this.root) {
-            this.root = new Node({
-                id: "root-fallback",
-                type: "stack",
-                stack: new Stack("fallback", [])
-            });
-        }
-
-        this._rebuild();
+    toJSON() {
+        return {
+            id: this.id,
+            title: this.title,
+            contentKey: this.contentKey,
+            icon: serializeRenderableValue(this.icon),
+            isDirty: this.isDirty,
+            closable: this.closable,
+            closeIcon: serializeRenderableValue(this.closeIcon),
+            meta: this.meta
+        };
     }
 
-    _cleanNode(node) {
-        if (!node) return null;
-
-        if (node.isStack()) {
-            if (node.stack.tabs.length === 0) {
-                return null;
+    static fromJSON(data) {
+        return new Tab(
+            data.id,
+            data.title,
+            data.contentKey,
+            deserializeRenderableValue(data.icon ?? null),
+            data.isDirty ?? false,
+            {
+                closable: data.closable ?? true,
+                closeIcon: deserializeRenderableValue(data.closeIcon ?? null),
+                meta: data.meta ?? {}
             }
-            return node;
-        }
+        );
+    }
+}
 
-        node.children = node.children
-            .map(child => this._cleanNode(child))
-            .filter(Boolean);
+class Stack {
+    constructor(id, tabs = [], options = {}) {
+        if (!id) throw new Error("Stack: id is required");
 
-        if (node.children.length === 0) {
-            return null;
-        }
-
-        if (node.children.length === 1) {
-            return node.children[0];
-        }
-
-        this._normalizeWeights(node.children);
-
-        return node;
+        this.id = id;
+        this.tabs = tabs;
+        this.activeTabId = options.activeTabId ?? tabs[0]?.id ?? null;
+        this.meta = options.meta ?? {};
+        this.acceptsDrop = options.acceptsDrop ?? true;
     }
 
-    _normalizeWeights(children) {
-        const total = children.reduce((s, c) => s + (c.weight ?? 1), 0);
+    getActiveTab() {
+        return this.tabs.find((tab) => tab.id === this.activeTabId) ?? this.tabs[0] ?? null;
+    }
 
-        if (total === 0) return;
+    hasTab(tabId) {
+        return this.tabs.some((tab) => tab.id === tabId);
+    }
 
-        children.forEach(c => {
-            c.weight = (c.weight ?? 1) / total;
-        });
+    setActiveTab(tabId) {
+        if (this.hasTab(tabId)) {
+            this.activeTabId = tabId;
+        }
+    }
+
+    addTab(tab, options = {}) {
+        const index = typeof options.index === "number"
+            ? Math.max(0, Math.min(options.index, this.tabs.length))
+            : this.tabs.length;
+
+        this.tabs.splice(index, 0, tab);
+
+        if (options.activate ?? true) {
+            this.activeTabId = tab.id;
+        } else if (!this.activeTabId) {
+            this.activeTabId = this.tabs[0]?.id ?? null;
+        }
+    }
+
+    removeTab(tabId) {
+        const index = this.tabs.findIndex((tab) => tab.id === tabId);
+        if (index === -1) return null;
+
+        const [removed] = this.tabs.splice(index, 1);
+
+        if (this.activeTabId === tabId) {
+            this.activeTabId = this.tabs[Math.max(0, index - 1)]?.id ?? this.tabs[0]?.id ?? null;
+        }
+
+        return removed;
+    }
+
+    moveTab(tabId, toIndex) {
+        const fromIndex = this.tabs.findIndex((tab) => tab.id === tabId);
+        if (fromIndex === -1) return false;
+
+        const boundedIndex = Math.max(0, Math.min(toIndex, this.tabs.length - 1));
+        const [tab] = this.tabs.splice(fromIndex, 1);
+        this.tabs.splice(boundedIndex, 0, tab);
+        this.activeTabId = tab.id;
+        return true;
+    }
+
+    isEmpty() {
+        return this.tabs.length === 0;
+    }
+
+    toJSON() {
+        return {
+            id: this.id,
+            activeTabId: this.activeTabId,
+            acceptsDrop: this.acceptsDrop,
+            meta: this.meta,
+            tabs: this.tabs.map((tab) => tab.toJSON())
+        };
+    }
+
+    static fromJSON(data) {
+        return new Stack(
+            data.id,
+            (data.tabs ?? []).map((tab) => Tab.fromJSON(tab)),
+            {
+                activeTabId: data.activeTabId ?? null,
+                acceptsDrop: data.acceptsDrop ?? true,
+                meta: data.meta ?? {}
+            }
+        );
     }
 }
 
 class Node {
-    constructor({ id, type, direction = null, children = [], stack = null, weight = 1 }) {
+    constructor({
+        id,
+        type,
+        direction = null,
+        children = [],
+        stack = null,
+        size = 1,
+        weight,
+        minSize = 0.12,
+        meta = {}
+    }) {
+        if (!id) throw new Error("Node: id is required");
+        if (type !== "split" && type !== "stack") {
+            throw new Error(`Node: unsupported type "${type}"`);
+        }
+
         this.id = id;
         this.type = type;
-        this.weight = weight;
         this.parent = null;
+        this.size = typeof size === "number" ? size : (typeof weight === "number" ? weight : 1);
+        this.minSize = normalizeMinSize(minSize, 0.12);
+        this.meta = meta;
 
         if (type === "split") {
+            if (direction !== "row" && direction !== "column") {
+                throw new Error("Split node must have direction: row or column");
+            }
+
             this.direction = direction;
             this.children = children;
             this.stack = null;
-
-            if (!direction) {
-                throw new Error("Split node must have direction");
+        } else {
+            if (!(stack instanceof Stack)) {
+                throw new Error("Stack node must provide a Stack instance");
             }
-        }
 
-        if (type === "stack") {
             this.stack = stack;
             this.children = [];
             this.direction = null;
-
-            if (!stack) {
-                throw new Error("Stack node must have a stack");
-            }
         }
+    }
+
+    get weight() {
+        return this.size;
+    }
+
+    set weight(value) {
+        this.size = value;
     }
 
     isSplit() {
@@ -250,78 +220,87 @@ class Node {
     isStack() {
         return this.type === "stack";
     }
-}
 
-class Stack {
-    constructor(id, tabs = []) {
-        this.id = id;
-        this.tabs = tabs;
-        this.activeTabId = tabs[0]?.id || null;
-    }
+    toJSON() {
+        const base = {
+            id: this.id,
+            type: this.type,
+            size: this.size,
+            minSize: this.minSize,
+            meta: this.meta
+        };
 
-    addTab(tab) {
-        this.tabs.push(tab);
-        this.activeTabId = tab.id;
-    }
-
-    removeTab(tabId) {
-        this.tabs = this.tabs.filter(t => t.id !== tabId);
-
-        if (this.activeTabId === tabId) {
-            this.activeTabId = this.tabs[0]?.id || null;
+        if (this.isSplit()) {
+            return {
+                ...base,
+                direction: this.direction,
+                children: this.children.map((child) => child.toJSON())
+            };
         }
+
+        return {
+            ...base,
+            stack: this.stack.toJSON()
+        };
     }
 
-    isEmpty() {
-        return this.tabs.length === 0;
-    }
+    static fromJSON(data) {
+        if (data.type === "split") {
+            return new Node({
+                id: data.id,
+                type: "split",
+                direction: data.direction,
+                size: data.size ?? data.weight ?? 1,
+                minSize: data.minSize ?? 0.12,
+                meta: data.meta ?? {},
+                children: (data.children ?? []).map((child) => Node.fromJSON(child))
+            });
+        }
 
-    moveTab(tabId, toIndex) {
-        const fromIndex = this.tabs.findIndex(t => t.id === tabId);
-        if (fromIndex === -1) return;
-
-        const [tab] = this.tabs.splice(fromIndex, 1);
-        this.tabs.splice(toIndex, 0, tab);
-    }
-}
-
-class Tab {
-    constructor(id, title, contentKey, icon = null, isDirty = false) {
-        this.id = id;
-        this.title = title;
-        this.contentKey = contentKey;
-        this.icon = icon;
-        this.isDirty = isDirty;
+        return new Node({
+            id: data.id,
+            type: "stack",
+            size: data.size ?? data.weight ?? 1,
+            minSize: data.minSize ?? 0.12,
+            meta: data.meta ?? {},
+            stack: Stack.fromJSON(data.stack ?? { id: createId("stack"), tabs: [] })
+        });
     }
 }
 
 class Registry {
     constructor() {
-        this.nodes = new Map();
-        this.stacks = new Map();
-        this.tabs = new Map();
+        this.clear();
     }
 
     clear() {
-        this.nodes.clear();
-        this.stacks.clear();
-        this.tabs.clear();
+        this.nodes = new Map();
+        this.stacks = new Map();
+        this.tabs = new Map();
     }
 
     registerNode(node) {
         this.nodes.set(node.id, node);
     }
 
-    registerStack(stack) {
-        this.stacks.set(stack.id, stack);
+    registerStack(stack, node) {
+        this.stacks.set(stack.id, { stack, node });
     }
 
-    registerTab(tab) {
-        this.tabs.set(tab.id, tab);
+    registerTab(tab, node) {
+        this.tabs.set(tab.id, { tab, node });
     }
 
-    getNode(id) {
-        return this.nodes.get(id);
+    getNode(nodeId) {
+        return this.nodes.get(nodeId) ?? null;
+    }
+
+    getStackEntry(stackId) {
+        return this.stacks.get(stackId) ?? null;
+    }
+
+    getTabEntry(tabId) {
+        return this.tabs.get(tabId) ?? null;
     }
 }
 
@@ -331,23 +310,456 @@ class ContentRegistry {
     }
 
     register(key, renderer) {
+        if (typeof renderer !== "function") {
+            throw new Error("Content renderer must be a function");
+        }
+
         this.map.set(key, renderer);
     }
 
-    render(key, container) {
-        const fn = this.map.get(key);
-        if (!fn) {
-            container.textContent = "No content registered: " + key;
+    registerMany(renderers = {}) {
+        Object.entries(renderers).forEach(([key, renderer]) => this.register(key, renderer));
+    }
+
+    render(tab, container, context) {
+        container.innerHTML = "";
+
+        if (!tab) {
             return;
         }
 
-        fn(container);
+        const renderer = this.map.get(tab.contentKey) ?? this.map.get(tab.id);
+
+        if (!renderer) {
+            console.warn(`Apane: no renderer registered for "${tab.contentKey}"`, {
+                tabId: tab.id,
+                title: tab.title
+            });
+            return;
+        }
+
+        const result = renderer({
+            tab,
+            container,
+            layout: context.layout,
+            stack: context.stack,
+            node: context.node
+        });
+
+        if (typeof result === "string") {
+            container.innerHTML = result;
+        } else if (result instanceof NodeList || Array.isArray(result)) {
+            result.forEach((child) => {
+                if (child instanceof globalThis.Node) {
+                    container.appendChild(child);
+                }
+            });
+        } else if (result instanceof globalThis.Node) {
+            container.appendChild(result);
+        }
     }
 }
 
+class ApaneLayout {
+    constructor(element, root, options = {}) {
+        if (!(element instanceof HTMLElement)) {
+            throw new Error("ApaneLayout: rootElement must be a DOM HTMLElement");
+        }
+
+        this.rootElement = element;
+        this.options = {
+            minSize: normalizeMinSize(options.minSize, 0.12),
+            className: "",
+            ...options
+        };
+        this.options.minSize = normalizeMinSize(this.options.minSize, 0.12);
+        this.root = root instanceof Node ? root : Node.fromJSON(root);
+        this.registry = new Registry();
+        this.contentRegistry = new ContentRegistry();
+        this.focusedNodeId = null;
+        this.cleanup = [];
+        this.state = {
+            isDragging: false
+        };
+
+        this.rootElement.classList.add("apane-root");
+        if (this.options.className) {
+            this.rootElement.classList.add(this.options.className);
+        }
+
+        if (options.contents) {
+            this.registerContents(options.contents);
+        }
+
+        this.normalize();
+        this.render();
+        this._attach();
+    }
+
+    _attach() {
+        this.cleanup = [
+            attachEvents(this.rootElement, this),
+            attachResize(this.rootElement, this),
+            attachDragAndDrop(this.rootElement, this)
+        ].filter(Boolean);
+    }
+
+    _rebuild() {
+        this.registry.clear();
+
+        const indexNode = (node, parent = null) => {
+            node.parent = parent;
+            this.registry.registerNode(node);
+
+            if (node.isStack()) {
+                this.registry.registerStack(node.stack, node);
+                node.stack.tabs.forEach((tab) => this.registry.registerTab(tab, node));
+                return;
+            }
+
+            node.children.forEach((child) => indexNode(child, node));
+        };
+
+        if (this.root) {
+            indexNode(this.root);
+        }
+    }
+
+    registerContent(key, renderer) {
+        this.contentRegistry.register(key, renderer);
+        this.render();
+        return this;
+    }
+
+    registerContents(renderers) {
+        this.contentRegistry.registerMany(renderers);
+        this.render();
+        return this;
+    }
+
+    setLayout(root) {
+        this.root = root instanceof Node ? root : Node.fromJSON(root);
+        this.normalize();
+        this.render();
+        return this;
+    }
+
+    getNode(nodeId) {
+        return this.registry.getNode(nodeId);
+    }
+
+    getStack(stackId) {
+        return this.registry.getStackEntry(stackId)?.stack ?? null;
+    }
+
+    getTab(tabId) {
+        return this.registry.getTabEntry(tabId)?.tab ?? null;
+    }
+
+    activateTab(tabId) {
+        const entry = this.registry.getTabEntry(tabId);
+        if (!entry) return false;
+
+        entry.node.stack.setActiveTab(tabId);
+        this.focusedNodeId = entry.node.id;
+        this.render();
+        return true;
+    }
+
+    addTab(stackId, tab, options = {}) {
+        const stackEntry = this.registry.getStackEntry(stackId);
+        if (!stackEntry) return false;
+
+        stackEntry.stack.addTab(tab instanceof Tab ? tab : Tab.fromJSON(tab), options);
+        this.normalize();
+        this.render();
+        return true;
+    }
+
+    closeTab(tabId) {
+        const entry = this.registry.getTabEntry(tabId);
+        if (!entry) return false;
+
+        entry.node.stack.removeTab(tabId);
+        this.normalize();
+        this.render();
+        return true;
+    }
+
+    moveTab(tabId, targetNodeId, options = {}) {
+        const sourceEntry = this.registry.getTabEntry(tabId);
+        const targetNode = this.registry.getNode(targetNodeId);
+
+        if (!sourceEntry || !targetNode || !targetNode.isStack()) {
+            return false;
+        }
+
+        const placement = options.placement ?? "center";
+        const sourceNode = sourceEntry.node;
+        const sourceIndex = sourceNode.stack.tabs.findIndex((item) => item.id === tabId);
+        const tab = sourceNode.stack.removeTab(tabId);
+
+        if (!tab) {
+            return false;
+        }
+
+        if (placement === "center") {
+            const targetStack = targetNode.stack;
+
+            let index = typeof options.index === "number" ? options.index : targetStack.tabs.length;
+            if (sourceNode.id === targetNode.id) {
+                index = Math.max(0, Math.min(index, targetStack.tabs.length));
+                if (sourceIndex !== -1 && index > sourceIndex) {
+                    index -= 1;
+                }
+            }
+
+            targetStack.addTab(tab, { index, activate: true });
+        } else {
+            if (sourceNode.id === targetNode.id && sourceNode.stack.isEmpty()) {
+                sourceNode.stack.addTab(tab, { activate: true });
+                return false;
+            }
+
+            this._splitNodeWithTab(targetNode, tab, placement);
+        }
+
+        this.focusedNodeId = targetNodeId;
+        this.normalize();
+        this.render();
+        return true;
+    }
+
+    _splitNodeWithTab(targetNode, tab, placement) {
+        const splitDirection = placement === "left" || placement === "right" ? "row" : "column";
+        const originalParent = targetNode.parent;
+        const incomingNode = new Node({
+            id: createId("node"),
+            type: "stack",
+            size: 0.5,
+            minSize: targetNode.minSize ?? this.options.minSize,
+            stack: new Stack(createId("stack"), [tab], {
+                activeTabId: tab.id
+            })
+        });
+
+        const before = placement === "left" || placement === "top";
+        const targetSize = targetNode.size || 1;
+
+        if (targetNode.parent && targetNode.parent.isSplit() && targetNode.parent.direction === splitDirection) {
+            incomingNode.parent = targetNode.parent;
+            incomingNode.size = targetSize / 2;
+            targetNode.size = targetSize / 2;
+
+            const siblings = targetNode.parent.children;
+            const targetIndex = siblings.indexOf(targetNode);
+            const insertAt = before ? targetIndex : targetIndex + 1;
+            siblings.splice(insertAt, 0, incomingNode);
+            this._normalizeSizes(siblings);
+            return;
+        }
+
+        const wrapper = new Node({
+            id: createId("split"),
+            type: "split",
+            direction: splitDirection,
+            size: targetSize,
+            minSize: targetNode.minSize ?? this.options.minSize,
+            children: before ? [incomingNode, targetNode] : [targetNode, incomingNode]
+        });
+
+        incomingNode.parent = wrapper;
+        targetNode.parent = wrapper;
+        incomingNode.size = 0.5;
+        targetNode.size = 0.5;
+
+        if (!originalParent || this.root === targetNode) {
+            this.root = wrapper;
+            return;
+        }
+
+        const parent = originalParent;
+        const index = parent.children.indexOf(targetNode);
+        parent.children.splice(index, 1, wrapper);
+        wrapper.parent = parent;
+    }
+
+    normalize() {
+        const cleanNode = (node, isRoot = false) => {
+            if (!node) return null;
+
+            if (node.isStack()) {
+                if (!isRoot && node.stack.isEmpty()) {
+                    return null;
+                }
+
+                if (!node.stack.activeTabId && node.stack.tabs.length > 0) {
+                    node.stack.activeTabId = node.stack.tabs[0].id;
+                }
+
+                return node;
+            }
+
+            node.children = node.children
+                .map((child) => cleanNode(child, false))
+                .filter(Boolean);
+
+            if (node.children.length === 0) {
+                return isRoot
+                    ? new Node({
+                        id: createId("root"),
+                        type: "stack",
+                        stack: new Stack(createId("stack"), [])
+                    })
+                    : null;
+            }
+
+            if (!isRoot && node.children.length === 1) {
+                return node.children[0];
+            }
+
+            this._normalizeSizes(node.children);
+            return node;
+        };
+
+        this.root = cleanNode(this.root, true);
+        this._rebuild();
+        return this;
+    }
+
+    _normalizeSizes(children) {
+        const fallback = 1 / Math.max(children.length, 1);
+        const total = children.reduce((sum, child) => sum + (Number.isFinite(child.size) ? child.size : fallback), 0);
+
+        if (total <= 0) {
+            children.forEach((child) => {
+                child.size = fallback;
+            });
+            return;
+        }
+
+        children.forEach((child) => {
+            child.size = (Number.isFinite(child.size) ? child.size : fallback) / total;
+        });
+    }
+
+    getMinSizeForAxis(node, axis) {
+        if (!node) {
+            return this.options.minSize;
+        }
+
+        if (!node.isSplit()) {
+            return normalizeMinSize(node.minSize, this.options.minSize);
+        }
+
+        const ownMin = normalizeMinSize(node.minSize, this.options.minSize);
+        const childMins = node.children.map((child) => this.getMinSizeForAxis(child, axis));
+
+        if (childMins.length === 0) {
+            return ownMin;
+        }
+
+        const axisMin = node.direction === axis
+            ? childMins.reduce((sum, value) => sum + value, 0)
+            : Math.max(...childMins);
+
+        return Math.max(ownMin, Math.min(axisMin, 1));
+    }
+
+    serialize() {
+        return JSON.stringify(this.toJSON(), null, 2);
+    }
+
+    toJSON() {
+        return {
+            version: LAYOUT_VERSION,
+            root: this.root.toJSON()
+        };
+    }
+
+    render() {
+        this.normalize();
+        renderLayout(this, this.rootElement);
+        return this;
+    }
+
+    destroy() {
+        this.cleanup.forEach((dispose) => {
+            if (typeof dispose === "function") {
+                dispose();
+            }
+        });
+
+        this.cleanup = [];
+        this.rootElement.innerHTML = "";
+    }
+
+    static fromJSON(element, json, options = {}) {
+        const data = typeof json === "string" ? JSON.parse(json) : json;
+
+        if (!data || data.version !== LAYOUT_VERSION) {
+            throw new Error(`Unsupported layout version. Expected ${LAYOUT_VERSION}.`);
+        }
+
+        return new ApaneLayout(element, Node.fromJSON(data.root), options);
+    }
+}
+
+function createApane(element, config = {}) {
+    if (!config.layout) {
+        throw new Error("createApane: config.layout is required");
+    }
+
+    return new ApaneLayout(element, config.layout, config);
+}
+
+function normalizeMinSize(value, fallback) {
+    if (!Number.isFinite(value)) {
+        return fallback;
+    }
+
+    return Math.max(0, Math.min(value, 1));
+}
+
+function cloneRenderableValue(value) {
+    if (value instanceof globalThis.Element) {
+        return value.cloneNode(true);
+    }
+
+    if (value && typeof value === "object") {
+        return { ...value };
+    }
+
+    return value;
+}
+
+function serializeRenderableValue(value) {
+    if (value instanceof globalThis.Element) {
+        return {
+            type: "html",
+            value: value.outerHTML
+        };
+    }
+
+    return value ?? null;
+}
+
+function deserializeRenderableValue(value) {
+    if (value && typeof value === "object" && value.type === "html") {
+        return value.value;
+    }
+
+    return value ?? null;
+}
+
 export {
+    LAYOUT_VERSION,
     ApaneLayout,
+    ContentRegistry,
     Node,
+    Registry,
+    Stack,
     Tab,
-    Stack
+    createApane,
+    createId
 };

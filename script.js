@@ -1,178 +1,105 @@
-import { getVersion, ApaneLayout, Node, Tab, Stack } from "./scripts/index.js";
-
-console.log(getVersion());
+import { createApane, Node, Stack, Tab } from "./scripts/index.js";
 
 const root = document.getElementById("apaneRoot");
-const layout = new ApaneLayout(root,
-    new Node({
+
+const layout = createApane(root, {
+    minSize: 0.16,
+    layout: new Node({
         id: "root",
         type: "split",
         direction: "row",
         children: [
-
-            // ===== LEFT SIDEBAR =====
             new Node({
                 id: "sidebar",
                 type: "stack",
-                weight: 0.2,
-                stack: new Stack("sidebar-stack", [
-                    new Tab("explorer", "Explorer"),
-                    new Tab("search", "Search"),
-                    new Tab("git", "Source Control", true)
+                size: 0.22,
+                minSize: 0.18,
+                stack: new Stack("sidebar", [
+                    new Tab("files", "Files", "files"),
+                    new Tab("search", "Search", "search")
                 ])
             }),
-
-            // ===== MAIN AREA =====
             new Node({
-                id: "main",
+                id: "workspace",
                 type: "split",
                 direction: "column",
-                weight: 0.6,
+                size: 0.78,
                 children: [
-
-                    // ===== EDITOR GRID =====
                     new Node({
-                        id: "editor-grid",
+                        id: "editors",
                         type: "split",
                         direction: "row",
-                        weight: 0.7,
+                        size: 0.72,
                         children: [
-
-                            // LEFT EDITOR GROUP
                             new Node({
-                                id: "editor-left",
-                                type: "split",
-                                direction: "column",
-                                weight: 0.5,
-                                children: [
-                                    new Node({
-                                        id: "editor-a",
-                                        type: "stack",
-                                        weight: 0.6,
-                                        stack: new Stack("editor-a-stack", [
-                                            new Tab("a1", "index.js"),
-                                            new Tab("a2", "app.js", true)
-                                        ])
-                                    }),
-                                    new Node({
-                                        id: "editor-b",
-                                        type: "stack",
-                                        weight: 0.4,
-                                        stack: new Stack("editor-b-stack", [
-                                            new Tab("b1", "styles.css"),
-                                            new Tab("b2", "theme.css")
-                                        ])
-                                    })
-                                ]
+                                id: "editor-a",
+                                type: "stack",
+                                size: 0.58,
+                                minSize: 0.24,
+                                stack: new Stack("editor-a", [
+                                    new Tab("index", "index.js", "index"),
+                                    new Tab("app", "app.js", "app", null, true)
+                                ], {
+                                    activeTabId: "app"
+                                })
                             }),
-
-                            // RIGHT EDITOR GROUP
                             new Node({
-                                id: "editor-right",
-                                type: "split",
-                                direction: "column",
-                                weight: 0.5,
-                                children: [
-                                    new Node({
-                                        id: "editor-c",
-                                        type: "stack",
-                                        weight: 0.5,
-                                        stack: new Stack("editor-c-stack", [
-                                            new Tab("c1", "README.md"),
-                                            new Tab("c2", "docs.md")
-                                        ])
-                                    }),
-                                    new Node({
-                                        id: "editor-d",
-                                        type: "split",
-                                        direction: "row",
-                                        weight: 0.5,
-                                        children: [
-                                            new Node({
-                                                id: "editor-d1",
-                                                type: "stack",
-                                                weight: 0.5,
-                                                stack: new Stack("editor-d1-stack", [
-                                                    new Tab("d1", "config.json")
-                                                ])
-                                            }),
-                                            new Node({
-                                                id: "editor-d2",
-                                                type: "stack",
-                                                weight: 0.5,
-                                                stack: new Stack("editor-d2-stack", [
-                                                    new Tab("d2", "package.json")
-                                                ])
-                                            })
-                                        ]
-                                    })
-                                ]
+                                id: "editor-b",
+                                type: "stack",
+                                size: 0.42,
+                                minSize: 0.5,
+                                stack: new Stack("editor-b", [
+                                    new Tab("readme", "README.md", "readme")
+                                ])
                             })
                         ]
                     }),
-
-                    // ===== BOTTOM PANEL =====
                     new Node({
                         id: "bottom",
-                        type: "split",
-                        direction: "row",
-                        weight: 0.3,
-                        children: [
-                            new Node({
-                                id: "terminal",
-                                type: "stack",
-                                weight: 0.5,
-                                stack: new Stack("terminal-stack", [
-                                    new Tab("t1", "Terminal 1"),
-                                    new Tab("t2", "Terminal 2")
-                                ])
-                            }),
-                            new Node({
-                                id: "problems",
-                                type: "stack",
-                                weight: 0.3,
-                                stack: new Stack("problems-stack", [
-                                    new Tab("p1", "Problems")
-                                ])
-                            }),
-                            new Node({
-                                id: "output",
-                                type: "stack",
-                                weight: 0.2,
-                                stack: new Stack("output-stack", [
-                                    new Tab("o1", "Output")
-                                ])
-                            })
-                        ]
-                    })
-                ]
-            }),
-
-            // ===== RIGHT PANEL =====
-            new Node({
-                id: "rightbar",
-                type: "split",
-                direction: "column",
-                weight: 0.2,
-                children: [
-                    new Node({
-                        id: "outline",
                         type: "stack",
-                        weight: 0.5,
-                        stack: new Stack("outline-stack", [
-                            new Tab("outline1", "Outline")
-                        ])
-                    }),
-                    new Node({
-                        id: "debug",
-                        type: "stack",
-                        weight: 0.5,
-                        stack: new Stack("debug-stack", [
-                            new Tab("debug1", "Debug Console")
+                        size: 0.28,
+                        minSize: 0.18,
+                        stack: new Stack("bottom", [
+                            new Tab("terminal", "Terminal", "terminal"),
+                            new Tab("problems", "Problems", "problems")
                         ])
                     })
                 ]
             })
         ]
-    })
-);
+    }),
+    contents: {
+        files: () => `<div class="lib-panel">src\nstyles\nREADME.md\npackage.json</div>`,
+        search: () => `<div class="lib-panel">Search results appear here.</div>`,
+        index: () => codeBlock([
+            "import { createApane } from 'apane';",
+            "",
+            "const pane = createApane(root, {",
+            "  minSize: 0.16,",
+            "  layout,",
+            "  contents",
+            "});"
+        ]),
+        app: () => codeBlock([
+            "export function start() {",
+            "  return 'ready';",
+            "}"
+        ]),
+        readme: () => `<div class="lib-panel">Framework-agnostic docking panes.</div>`,
+        terminal: () => `<div class="lib-panel">pnpm dev\nvite v7 ready</div>`,
+        problems: () => `<div class="lib-panel">No problems detected.</div>`
+    }
+});
+
+window.apane = layout;
+
+function codeBlock(lines) {
+    return `<pre class="lib-panel lib-panel--code">${escapeHtml(lines.join("\n"))}</pre>`;
+}
+
+function escapeHtml(value) {
+    return String(value)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+}

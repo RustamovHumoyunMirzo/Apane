@@ -1,0 +1,128 @@
+.apane-root {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    overflow: hidden;
+}
+
+.pane {
+    position: relative;
+    display: flex;
+    min-width: 0;
+    min-height: 0;
+}
+
+.pane--split {
+    flex: 1 1 auto;
+}
+
+.pane--row {
+    flex-direction: row;
+}
+
+.pane--column {
+    flex-direction: column;
+}
+
+.pane--split>.pane {
+    flex: var(--weight, 1) 1 0%;
+}
+
+.pane--stack {
+    flex: 1 1 auto;
+    overflow: hidden;
+}
+
+.stack {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    height: 100%;
+}
+
+.tabs {
+    display: flex;
+    flex-shrink: 0;
+    background: #1e1e1e;
+}
+
+.tab {
+    padding: 6px 12px;
+    cursor: pointer;
+    user-select: none;
+    color: #ccc;
+}
+
+.tab.is-active {
+    background: #2d2d2d;
+    color: #fff;
+}
+
+.tab.is-dirty::after {
+    content: "●";
+    margin-left: 6px;
+    font-size: 10px;
+}
+
+.content {
+    flex: 1;
+    overflow: auto;
+    background: #252526;
+}
+
+.pane.is-focused {
+    outline: 1px solid #007acc;
+}
+
+.pane.is-drag-over {
+    background: rgba(0, 122, 204, 0.15);
+}
+
+.splitter {
+    position: relative;
+    z-index: 10;
+    background: #303030;
+}
+
+.pane--row>.splitter {
+    width: 2px;
+    cursor: col-resize;
+}
+
+.pane--column>.splitter {
+    height: 2px;
+    cursor: row-resize;
+}
+
+.splitter:hover {
+    background: #404040;
+}
+
+.ghost-preview {
+    position: absolute;
+    pointer-events: none;
+    z-index: 9999;
+    border: 2px solid #3b82f6;
+    background: rgba(59, 130, 246, 0.08);
+}
+
+.ghost-preview.left {
+    border-left-width: 6px;
+}
+
+.ghost-preview.right {
+    border-right-width: 6px;
+}
+
+.ghost-preview.top {
+    border-top-width: 6px;
+}
+
+.ghost-preview.bottom {
+    border-bottom-width: 6px;
+}
+
+.ghost-preview.center {
+    inset: 6px;
+    border-radius: 6px;
+}

@@ -15,7 +15,7 @@ const layout = createApane(root, {
                 size: 0.22,
                 minSize: 0.18,
                 stack: new Stack("sidebar", [
-                    new Tab("files", "Files", "files"),
+                    new Tab("files", "Files", "files", null, true),
                     new Tab("search", "Search", "search")
                 ])
             }),
@@ -92,6 +92,13 @@ const layout = createApane(root, {
 });
 
 window.apane = layout;
+
+const unsubscribe = apane.on("tab:close", (event) => {
+  console.log("added", event.tab.id);
+});
+
+apane.setGlobalParam("isDirtyIcon", "./icons/circle.svg");
+apane.setGlobalParam("closeIcon", "./icons/close.svg");
 
 function codeBlock(lines) {
     return `<pre class="lib-panel lib-panel--code">${escapeHtml(lines.join("\n"))}</pre>`;

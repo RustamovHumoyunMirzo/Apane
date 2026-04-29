@@ -268,6 +268,9 @@ function syncDragPreview(preview, sourceTabElement) {
 
     preview.innerHTML = sourceTabElement.innerHTML;
     preview.className = "tab-drag-preview";
+    if (sourceTabElement.classList.contains("is-dirty")) {
+        preview.classList.add("is-dirty");
+    }
     preview.style.width = `${sourceTabElement.offsetWidth}px`;
     preview.style.height = `${sourceTabElement.offsetHeight}px`;
 }

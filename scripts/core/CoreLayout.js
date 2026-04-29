@@ -25,6 +25,7 @@ class Tab {
         this.isDirty = Boolean(isDirty);
         this.closable = normalizedOptions.closable ?? true;
         this.closeIcon = normalizedOptions.closeIcon ?? null;
+        this.isDirtyIcon = normalizedOptions.isDirtyIcon ?? null;
         this.meta = normalizedOptions.meta ?? {};
     }
 
@@ -38,6 +39,7 @@ class Tab {
             {
                 closable: this.closable,
                 closeIcon: cloneRenderableValue(this.closeIcon),
+                isDirtyIcon: cloneRenderableValue(this.isDirtyIcon),
                 meta: { ...this.meta }
             }
         );
@@ -52,6 +54,7 @@ class Tab {
             isDirty: this.isDirty,
             closable: this.closable,
             closeIcon: serializeRenderableValue(this.closeIcon),
+            isDirtyIcon: serializeRenderableValue(this.isDirtyIcon),
             meta: this.meta
         };
     }
@@ -66,6 +69,7 @@ class Tab {
             {
                 closable: data.closable ?? true,
                 closeIcon: deserializeRenderableValue(data.closeIcon ?? null),
+                isDirtyIcon: deserializeRenderableValue(data.isDirtyIcon ?? null),
                 meta: data.meta ?? {}
             }
         );
@@ -304,6 +308,57 @@ class Registry {
     }
 }
 
+class EventBus {
+    constructor() {
+        this.listeners = new Map();
+    }
+
+    on(eventName, listener) {
+        if (typeof listener !== "function") {
+            throw new Error("Event listener must be a function");
+        }
+
+        if (!this.listeners.has(eventName)) {
+            this.listeners.set(eventName, new Set());
+        }
+
+        this.listeners.get(eventName).add(listener);
+        return () => this.off(eventName, listener);
+    }
+
+    once(eventName, listener) {
+        const unsubscribe = this.on(eventName, (payload) => {
+            unsubscribe();
+            listener(payload);
+        });
+
+        return unsubscribe;
+    }
+
+    off(eventName, listener) {
+        const bucket = this.listeners.get(eventName);
+        if (!bucket) return false;
+
+        const deleted = bucket.delete(listener);
+        if (bucket.size === 0) {
+            this.listeners.delete(eventName);
+        }
+
+        return deleted;
+    }
+
+    emit(eventName, payload) {
+        const direct = this.listeners.get(eventName);
+        const wildcard = this.listeners.get("*");
+
+        [direct, wildcard].filter(Boolean).forEach((bucket) => {
+            [...bucket].forEach((listener) => {
+                listener(payload);
+            });
+        });
+    }
+}
+
 class ContentRegistry {
     constructor() {
         this.map = new Map();
@@ -373,9 +428,11 @@ class ApaneLayout {
             ...options
         };
         this.options.minSize = normalizeMinSize(this.options.minSize, 0.12);
+        this.globalTabParams = { ...(options.globalTabParams ?? {}) };
         this.root = root instanceof Node ? root : Node.fromJSON(root);
         this.registry = new Registry();
         this.contentRegistry = new ContentRegistry();
+        this.events = new EventBus();
         this.focusedNodeId = null;
         this.cleanup = [];
         this.state = {
@@ -392,6 +449,7 @@ class ApaneLayout {
         }
 
         this.normalize();
+        this.applyGlobalParams();
         this.render();
         this._attach();
     }
@@ -428,6 +486,11 @@ class ApaneLayout {
     registerContent(key, renderer) {
         this.contentRegistry.register(key, renderer);
         this.render();
+        this.emit("content:register", {
+            type: "content:register",
+            key,
+            layout: this
+        });
         return this;
     }
 
@@ -438,9 +501,38 @@ class ApaneLayout {
     }
 
     setLayout(root) {
+        const previousRoot = this.root;
         this.root = root instanceof Node ? root : Node.fromJSON(root);
         this.normalize();
+        this.applyGlobalParams();
         this.render();
+        this.emit("layout:set", {
+            type: "layout:set",
+            layout: this,
+            root: this.root,
+            previousRoot
+        });
+        return this;
+    }
+
+    updateLayout(updater) {
+        if (typeof updater !== "function") {
+            throw new Error("updateLayout: updater must be a function");
+        }
+
+        const nextRoot = updater(this.root, this);
+        if (nextRoot) {
+            this.root = nextRoot;
+        }
+
+        this.normalize();
+        this.applyGlobalParams();
+        this.render();
+        this.emit("layout:update", {
+            type: "layout:update",
+            layout: this,
+            root: this.root
+        });
         return this;
     }
 
@@ -448,21 +540,43 @@ class ApaneLayout {
         return this.registry.getNode(nodeId);
     }
 
+    getNodes() {
+        return [...this.registry.nodes.values()];
+    }
+
     getStack(stackId) {
         return this.registry.getStackEntry(stackId)?.stack ?? null;
+    }
+
+    getStacks() {
+        return [...this.registry.stacks.values()].map(({ stack }) => stack);
     }
 
     getTab(tabId) {
         return this.registry.getTabEntry(tabId)?.tab ?? null;
     }
 
+    getTabs() {
+        return [...this.registry.tabs.values()].map(({ tab }) => tab);
+    }
+
     activateTab(tabId) {
         const entry = this.registry.getTabEntry(tabId);
         if (!entry) return false;
 
+        const previousTabId = entry.node.stack.activeTabId;
         entry.node.stack.setActiveTab(tabId);
         this.focusedNodeId = entry.node.id;
         this.render();
+        this.emit("tab:activate", {
+            type: "tab:activate",
+            layout: this,
+            tab: entry.tab,
+            tabId,
+            node: entry.node,
+            stack: entry.node.stack,
+            previousTabId
+        });
         return true;
     }
 
@@ -470,19 +584,183 @@ class ApaneLayout {
         const stackEntry = this.registry.getStackEntry(stackId);
         if (!stackEntry) return false;
 
-        stackEntry.stack.addTab(tab instanceof Tab ? tab : Tab.fromJSON(tab), options);
+        const nextTab = tab instanceof Tab ? tab : Tab.fromJSON(tab);
+        this._applyGlobalParamsToTab(nextTab);
+        stackEntry.stack.addTab(nextTab, options);
         this.normalize();
         this.render();
+        this.emit("tab:add", {
+            type: "tab:add",
+            layout: this,
+            tab: nextTab,
+            stack: stackEntry.stack,
+            node: stackEntry.node,
+            index: stackEntry.stack.tabs.indexOf(nextTab)
+        });
+        this.emit("stack:change", {
+            type: "stack:change",
+            layout: this,
+            stack: stackEntry.stack,
+            node: stackEntry.node,
+            reason: "tab:add"
+        });
         return true;
+    }
+
+    insertTab(stackId, tab, index, options = {}) {
+        return this.addTab(stackId, tab, {
+            ...options,
+            index
+        });
+    }
+
+    setGlobalParam(paramName, value) {
+        if (typeof paramName !== "string" || paramName.length === 0) {
+            throw new Error("setGlobalParam: paramName must be a non-empty string");
+        }
+
+        if (value === undefined) {
+            delete this.globalTabParams[paramName];
+        } else {
+            this.globalTabParams[paramName] = cloneRenderableValue(value);
+        }
+
+        this.applyGlobalParams();
+        this.render();
+        this.emit("global:param", {
+            type: "global:param",
+            layout: this,
+            paramName,
+            value: this.globalTabParams[paramName]
+        });
+        return this;
+    }
+
+    applyGlobalParams() {
+        this.registry.tabs.forEach(({ tab }) => {
+            this._applyGlobalParamsToTab(tab);
+        });
+
+        return this;
     }
 
     closeTab(tabId) {
         const entry = this.registry.getTabEntry(tabId);
         if (!entry) return false;
 
-        entry.node.stack.removeTab(tabId);
+        const removedTab = entry.node.stack.removeTab(tabId);
+        const stack = entry.node.stack;
+        const node = entry.node;
         this.normalize();
         this.render();
+        this.emit("tab:close", {
+            type: "tab:close",
+            layout: this,
+            tab: removedTab,
+            tabId,
+            stack,
+            node
+        });
+        this.emit("stack:change", {
+            type: "stack:change",
+            layout: this,
+            stack,
+            node,
+            reason: "tab:close"
+        });
+        return true;
+    }
+
+    closeTabs(tabIds = []) {
+        return tabIds.map((tabId) => this.closeTab(tabId)).every(Boolean);
+    }
+
+    updateTab(tabId, patch = {}) {
+        const entry = this.registry.getTabEntry(tabId);
+        if (!entry) return false;
+
+        const previous = entry.tab.clone();
+        const updates = typeof patch === "function" ? patch(entry.tab, this) : patch;
+        if (!updates || typeof updates !== "object") {
+            return false;
+        }
+
+        Object.entries(updates).forEach(([key, value]) => {
+            entry.tab[key] = key === "icon" || key === "closeIcon" || key === "isDirtyIcon"
+                ? cloneRenderableValue(value)
+                : value;
+        });
+
+        this.render();
+        this.emit("tab:update", {
+            type: "tab:update",
+            layout: this,
+            tab: entry.tab,
+            tabId,
+            previous,
+            patch: updates,
+            stack: entry.node.stack,
+            node: entry.node
+        });
+        return true;
+    }
+
+    setTabTitle(tabId, title) {
+        return this.updateTab(tabId, { title });
+    }
+
+    setTabIcon(tabId, icon) {
+        return this.updateTab(tabId, { icon });
+    }
+
+    setTabCloseIcon(tabId, closeIcon) {
+        return this.updateTab(tabId, { closeIcon });
+    }
+
+    setTabDirtyIcon(tabId, isDirtyIcon) {
+        return this.updateTab(tabId, { isDirtyIcon });
+    }
+
+    setTabDirty(tabId, isDirty = true) {
+        return this.updateTab(tabId, { isDirty: Boolean(isDirty) });
+    }
+
+    toggleTabDirty(tabId) {
+        const tab = this.getTab(tabId);
+        return tab ? this.setTabDirty(tabId, !tab.isDirty) : false;
+    }
+
+    setTabClosable(tabId, closable = true) {
+        return this.updateTab(tabId, { closable: Boolean(closable) });
+    }
+
+    toggleTabClosable(tabId) {
+        const tab = this.getTab(tabId);
+        return tab ? this.setTabClosable(tabId, !tab.closable) : false;
+    }
+
+    setStackActiveTab(stackId, tabId) {
+        const stackEntry = this.registry.getStackEntry(stackId);
+        if (!stackEntry) return false;
+
+        stackEntry.stack.setActiveTab(tabId);
+        this.focusedNodeId = stackEntry.node.id;
+        this.render();
+        this.emit("stack:change", {
+            type: "stack:change",
+            layout: this,
+            stack: stackEntry.stack,
+            node: stackEntry.node,
+            reason: "stack:activate"
+        });
+        this.emit("tab:activate", {
+            type: "tab:activate",
+            layout: this,
+            tab: this.getTab(tabId),
+            tabId,
+            node: stackEntry.node,
+            stack: stackEntry.stack
+        });
         return true;
     }
 
@@ -527,6 +805,30 @@ class ApaneLayout {
         this.focusedNodeId = targetNodeId;
         this.normalize();
         this.render();
+        this.emit("tab:move", {
+            type: "tab:move",
+            layout: this,
+            tab,
+            tabId,
+            sourceNode,
+            targetNode,
+            placement,
+            index: options.index
+        });
+        this.emit("stack:change", {
+            type: "stack:change",
+            layout: this,
+            stack: sourceNode.stack,
+            node: sourceNode,
+            reason: "tab:move:source"
+        });
+        this.emit("stack:change", {
+            type: "stack:change",
+            layout: this,
+            stack: targetNode.stack,
+            node: targetNode,
+            reason: "tab:move:target"
+        });
         return true;
     }
 
@@ -679,7 +981,40 @@ class ApaneLayout {
 
     render() {
         this.normalize();
+        this.emit("render:before", {
+            type: "render:before",
+            layout: this,
+            root: this.root
+        });
         renderLayout(this, this.rootElement);
+        this.emit("render", {
+            type: "render",
+            layout: this,
+            root: this.root
+        });
+        return this;
+    }
+
+    _applyGlobalParamsToTab(tab) {
+        Object.entries(this.globalTabParams).forEach(([key, value]) => {
+            tab[key] = cloneRenderableValue(value);
+        });
+    }
+
+    on(eventName, listener) {
+        return this.events.on(eventName, listener);
+    }
+
+    once(eventName, listener) {
+        return this.events.once(eventName, listener);
+    }
+
+    off(eventName, listener) {
+        return this.events.off(eventName, listener);
+    }
+
+    emit(eventName, payload) {
+        this.events.emit(eventName, payload);
         return this;
     }
 

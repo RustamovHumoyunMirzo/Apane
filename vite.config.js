@@ -6,14 +6,14 @@ export default defineConfig({
         lib: {
             entry: resolve(__dirname, "scripts/index.js"),
             name: "Apane",
-            fileName: "apane",
+            fileName: (format) => format === "es" ? "apane.esm.js" : "apane.umd.js",
             formats: ["es", "umd"]
         },
         rollupOptions: {
             output: {
                 assetFileNames: (assetInfo) => {
                     if (assetInfo.name === "style.css") {
-                        return "style.css";
+                        return "assets/apane.css";
                     }
 
                     return "assets/[name][extname]";

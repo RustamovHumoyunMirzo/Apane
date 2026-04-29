@@ -433,6 +433,7 @@ class ApaneLayout {
         this.registry = new Registry();
         this.contentRegistry = new ContentRegistry();
         this.events = new EventBus();
+        this.stackHeaderControls = new Map();
         this.focusedNodeId = null;
         this.cleanup = [];
         this.state = {
@@ -558,6 +559,117 @@ class ApaneLayout {
 
     getTabs() {
         return [...this.registry.tabs.values()].map(({ tab }) => tab);
+    }
+
+    addStackHeaderControl({
+        id,
+        title,
+        icon = null,
+        stackId = null,
+        order = 0,
+        className = "",
+        onClick = null
+    }) {
+        if (!id || typeof id !== "string") {
+            throw new Error("addStackHeaderControl: id is required");
+        }
+
+        const control = {
+            id,
+            title: title ?? id,
+            icon: cloneRenderableValue(icon),
+            stackId,
+            order,
+            className,
+            onClick
+        };
+        const key = this._getStackHeaderControlKey(id, stackId);
+
+        this.stackHeaderControls.set(key, control);
+        this.render();
+        this.emit("stack:control:add", {
+            type: "stack:control:add",
+            layout: this,
+            control
+        });
+
+        return {
+            id,
+            stackId,
+            remove: () => this.removeStackHeaderControl(id, stackId),
+            update: (patch) => this.updateStackHeaderControl(id, patch, stackId)
+        };
+    }
+
+    updateStackHeaderControl(id, patch = {}, stackId = null) {
+        const key = this._getStackHeaderControlKey(id, stackId);
+        const control = this.stackHeaderControls.get(key);
+        if (!control) return false;
+
+        const updates = typeof patch === "function" ? patch({ ...control }, this) : patch;
+        if (!updates || typeof updates !== "object") {
+            return false;
+        }
+
+        Object.entries(updates).forEach(([field, value]) => {
+            control[field] = field === "icon" ? cloneRenderableValue(value) : value;
+        });
+
+        this.render();
+        this.emit("stack:control:update", {
+            type: "stack:control:update",
+            layout: this,
+            control
+        });
+        return true;
+    }
+
+    removeStackHeaderControl(id, stackId = null) {
+        const key = this._getStackHeaderControlKey(id, stackId);
+        const control = this.stackHeaderControls.get(key);
+        if (!control) return false;
+
+        this.stackHeaderControls.delete(key);
+        this.render();
+        this.emit("stack:control:remove", {
+            type: "stack:control:remove",
+            layout: this,
+            control
+        });
+        return true;
+    }
+
+    getStackHeaderControls(stackId = null) {
+        return [...this.stackHeaderControls.values()]
+            .filter((control) => control.stackId === null || control.stackId === stackId)
+            .sort((a, b) => a.order - b.order);
+    }
+
+    triggerStackHeaderControl(id, stackId, event) {
+        const control = this.stackHeaderControls.get(this._getStackHeaderControlKey(id, stackId))
+            ?? this.stackHeaderControls.get(this._getStackHeaderControlKey(id, null));
+
+        if (!control) {
+            return false;
+        }
+
+        const stackEntry = stackId ? this.registry.getStackEntry(stackId) : null;
+        const payload = {
+            type: "stack:control:click",
+            layout: this,
+            control,
+            stackId,
+            stack: stackEntry?.stack ?? null,
+            node: stackEntry?.node ?? null,
+            event
+        };
+
+        if (typeof control.onClick === "function") {
+            control.onClick(payload);
+        }
+
+        this.emit("stack:control:click", payload);
+        return true;
     }
 
     activateTab(tabId) {
@@ -999,6 +1111,10 @@ class ApaneLayout {
         Object.entries(this.globalTabParams).forEach(([key, value]) => {
             tab[key] = cloneRenderableValue(value);
         });
+    }
+
+    _getStackHeaderControlKey(id, stackId = null) {
+        return `${stackId ?? "*"}::${id}`;
     }
 
     on(eventName, listener) {

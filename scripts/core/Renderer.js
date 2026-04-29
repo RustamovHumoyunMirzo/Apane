@@ -59,6 +59,10 @@ function renderStack(node, layout) {
     tabs.className = "tabs";
     tabs.dataset.stackId = stack.id;
 
+    const controls = document.createElement("div");
+    controls.className = "stack__controls";
+    controls.dataset.stackId = stack.id;
+
     stack.tabs.forEach((tab) => {
         const tabButton = document.createElement("button");
         tabButton.className = "tab";
@@ -116,6 +120,29 @@ function renderStack(node, layout) {
         tabs.appendChild(tabButton);
     });
 
+    layout.getStackHeaderControls(stack.id).forEach((control) => {
+        const button = document.createElement("button");
+        button.className = "stack__control";
+        button.type = "button";
+        button.dataset.stackControlId = control.id;
+        button.dataset.stackId = stack.id;
+        button.setAttribute("aria-label", control.title);
+        button.setAttribute("title", control.title);
+
+        if (control.className) {
+            button.classList.add(...String(control.className).split(/\s+/).filter(Boolean));
+        }
+
+        const icon = renderTabAdornment(control.icon, "stack__control-icon");
+        if (icon) {
+            button.appendChild(icon);
+        } else {
+            button.textContent = control.title;
+        }
+
+        controls.appendChild(button);
+    });
+
     const content = document.createElement("div");
     content.className = "content";
     content.dataset.stackId = stack.id;
@@ -127,6 +154,7 @@ function renderStack(node, layout) {
     });
 
     header.appendChild(tabs);
+    header.appendChild(controls);
     root.appendChild(header);
     root.appendChild(content);
     return root;

@@ -93,8 +93,21 @@ const layout = createApane(root, {
 
 window.apane = layout;
 
+const closeAllControl = apane.addStackHeaderControl({
+    id: "close-all",
+    title: "Close all tabs",
+    icon: "./icons/close.svg",
+    stackId: "sidebar",
+    onClick: ({ stack, layout }) => {
+        if (!stack) return;
+        layout.closeTabs(stack.tabs.map((tab) => tab.id));
+    }
+});
+
+closeAllControl.update({ title: "Close every tab" });
+
 const unsubscribe = apane.on("tab:close", (event) => {
-  console.log("added", event.tab.id);
+    console.log("closed", event.tab.id);
 });
 
 apane.setGlobalParam("isDirtyIcon", "./icons/circle.svg");

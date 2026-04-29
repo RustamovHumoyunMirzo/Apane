@@ -2,6 +2,17 @@ import { getDropZone, getStackInsertIndex, getTabInsertMarkerPosition } from "..
 
 function attachEvents(container, layout) {
     const onClick = (event) => {
+        const stackControl = event.target.closest("[data-stack-control-id]");
+        if (stackControl) {
+            event.stopPropagation();
+            layout.triggerStackHeaderControl(
+                stackControl.dataset.stackControlId,
+                stackControl.dataset.stackId,
+                event
+            );
+            return;
+        }
+
         const closeButton = event.target.closest("[data-close-tab]");
         if (closeButton) {
             event.stopPropagation();

@@ -79,6 +79,57 @@
     background: var(--apane-panel-alt);
 }
 
+.stack__controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0 8px 0 6px;
+    margin-left: auto;
+    flex: 0 0 auto;
+}
+
+.stack__control {
+    width: 22px;
+    height: 22px;
+    border: 0;
+    background: transparent;
+    color: var(--apane-text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    padding: 0;
+}
+
+.stack__control:hover {
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--apane-text-active);
+}
+
+.stack__control-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    color: inherit;
+}
+
+.stack__control-icon-image {
+    width: 14px;
+    height: 14px;
+    display: block;
+    object-fit: contain;
+}
+
+.stack__control-icon svg,
+.stack__control-icon svg * {
+    width: 100%;
+    height: 100%;
+    fill: currentColor;
+    stroke: currentColor;
+}
+
 .tabs {
     min-width: 0;
     display: flex;

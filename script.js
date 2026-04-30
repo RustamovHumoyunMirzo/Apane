@@ -105,6 +105,20 @@ const closeAllControl = apane.addStackHeaderControl({
 });
 
 apane.addStackHeaderControl({
+    id: "maximize",
+    title: "Maximize editor",
+    icon: "<span style='font-size: 14px;'>&#x26F6;</span>",
+    stackId: "editor-a",
+    onClick: ({ stack, layout }) => {
+        if (apane.isFillRootActive(stack.id)) {
+            apane.setFillRoot(stack.id, false);
+        } else {
+            apane.setFillRoot(stack.id, true);
+        }
+    }
+});
+
+apane.addStackHeaderControl({
     id: "close-all",
     title: "Close all tabs for editor",
     icon: "./icons/close.svg",
@@ -122,8 +136,9 @@ apane.addTabHeaderControl({
     title: "Special close for this tab",
     icon: "./icons/close.svg",
     tabId: "index",
-    onClick: ({ tab }) => {
-        console.log("active tab override", tab?.id);
+    onClick: ({ stack, layout }) => {
+        if (!stack) return;
+        layout.closeTabs(stack.tabs.map((tab) => tab.id));
     }
 });
 

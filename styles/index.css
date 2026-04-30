@@ -49,6 +49,7 @@
 }
 
 .pane--stack {
+    flex: 1 1 auto;
     overflow: hidden;
     background: var(--apane-panel);
     border: 1px solid var(--apane-border);

@@ -157,9 +157,11 @@ function renderStack(node, layout) {
         stack
     });
 
-    header.appendChild(tabs);
-    header.appendChild(controls);
-    root.appendChild(header);
+    if (stack.tabs.length > 0) {
+        header.appendChild(tabs);
+        header.appendChild(controls);
+        root.appendChild(header);
+    }
     root.appendChild(content);
     return root;
 }

@@ -831,6 +831,8 @@ class ApaneLayout {
         const previousTabId = entry.node.stack.activeTabId;
         entry.node.stack.setActiveTab(tabId);
         this.focusedNodeId = entry.node.id;
+        this._syncFillRootSnapshot();
+        this._restoreFromEmptyFillRootIfNeeded();
         this.render();
         this.emit("tab:activate", {
             type: "tab:activate",
@@ -852,6 +854,8 @@ class ApaneLayout {
         this._applyGlobalParamsToTab(nextTab);
         stackEntry.stack.addTab(nextTab, options);
         this.normalize();
+        this._syncFillRootSnapshot();
+        this._restoreFromEmptyFillRootIfNeeded();
         this.render();
         this.emit("tab:add", {
             type: "tab:add",
@@ -916,6 +920,8 @@ class ApaneLayout {
         const stack = entry.node.stack;
         const node = entry.node;
         this.normalize();
+        this._syncFillRootSnapshot();
+        this._restoreFromEmptyFillRootIfNeeded();
         this.render();
         this.emit("tab:close", {
             type: "tab:close",
@@ -955,6 +961,8 @@ class ApaneLayout {
                 : value;
         });
 
+        this._syncFillRootSnapshot();
+        this._restoreFromEmptyFillRootIfNeeded();
         this.render();
         this.emit("tab:update", {
             type: "tab:update",
@@ -1009,6 +1017,8 @@ class ApaneLayout {
 
         stackEntry.stack.setActiveTab(tabId);
         this.focusedNodeId = stackEntry.node.id;
+        this._syncFillRootSnapshot();
+        this._restoreFromEmptyFillRootIfNeeded();
         this.render();
         this.emit("stack:change", {
             type: "stack:change",
@@ -1066,6 +1076,7 @@ class ApaneLayout {
         this.state.fillRoot = {
             enabled: true,
             stackId,
+            targetNodeId: entry.node.id,
             snapshot
         };
         this.normalize();
@@ -1121,6 +1132,8 @@ class ApaneLayout {
 
         this.focusedNodeId = targetNodeId;
         this.normalize();
+        this._syncFillRootSnapshot();
+        this._restoreFromEmptyFillRootIfNeeded();
         this.render();
         this.emit("tab:move", {
             type: "tab:move",
@@ -1318,6 +1331,33 @@ class ApaneLayout {
         });
     }
 
+    _syncFillRootSnapshot() {
+        if (!this.state.fillRoot?.enabled || !this.state.fillRoot.snapshot || !this.state.fillRoot.targetNodeId) {
+            return;
+        }
+
+        this.state.fillRoot.snapshot = {
+            ...this.state.fillRoot.snapshot,
+            root: replaceNodeById(
+                this.state.fillRoot.snapshot.root,
+                this.state.fillRoot.targetNodeId,
+                this.root.toJSON()
+            )
+        };
+    }
+
+    _restoreFromEmptyFillRootIfNeeded() {
+        if (!this.state.fillRoot?.enabled || !this.root?.isStack?.() || !this.root.stack?.isEmpty()) {
+            return;
+        }
+
+        const snapshot = this.state.fillRoot.snapshot;
+        this.root = Node.fromJSON(snapshot.root);
+        this.state.fillRoot = null;
+        this.normalize();
+        this.applyGlobalParams();
+    }
+
     _getStackHeaderControlKey(id, stackId = null) {
         return `${stackId ?? "*"}::${id}`;
     }
@@ -1410,6 +1450,25 @@ function deserializeRenderableValue(value) {
     }
 
     return value ?? null;
+}
+
+function replaceNodeById(node, targetId, replacement) {
+    if (!node) {
+        return node;
+    }
+
+    if (node.id === targetId) {
+        return replacement;
+    }
+
+    if (node.type !== "split" || !Array.isArray(node.children)) {
+        return node;
+    }
+
+    return {
+        ...node,
+        children: node.children.map((child) => replaceNodeById(child, targetId, replacement))
+    };
 }
 
 export {

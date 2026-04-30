@@ -120,12 +120,16 @@ function renderStack(node, layout) {
         tabs.appendChild(tabButton);
     });
 
-    layout.getStackHeaderControls(stack.id).forEach((control) => {
+    layout.getResolvedHeaderControls(stack.id, stack.activeTabId).forEach((control) => {
         const button = document.createElement("button");
         button.className = "stack__control";
         button.type = "button";
         button.dataset.stackControlId = control.id;
         button.dataset.stackId = stack.id;
+        button.dataset.controlScope = control.scope;
+        if (control.tabId) {
+            button.dataset.tabId = control.tabId;
+        }
         button.setAttribute("aria-label", control.title);
         button.setAttribute("title", control.title);
 

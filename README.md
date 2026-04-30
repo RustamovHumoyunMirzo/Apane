@@ -9,6 +9,7 @@ Apane gives you split panes, tab stacks, docking, runtime tab control, drag-and-
 - Recursive split and stack layout model
 - Runtime tab add, update, move, activate, close, and toggle APIs
 - Stack header control buttons with runtime registration
+- Active-tab header controls that can override stack controls by `id`
 - Dock tabs left, right, top, bottom, or reorder inside stacks
 - Pointer-based split resizing with subtree-aware `minSize`
 - Global tab parameters via `setGlobalParam(...)`
@@ -214,6 +215,11 @@ If a content key is missing, Apane leaves the content area blank and logs a warn
 - `updateStackHeaderControl(id, patch, stackId?)`
 - `removeStackHeaderControl(id, stackId?)`
 - `getStackHeaderControls(stackId?)`
+- `addTabHeaderControl(config)`
+- `updateTabHeaderControl(id, patch, tabId)`
+- `removeTabHeaderControl(id, tabId)`
+- `getTabHeaderControls(tabId?)`
+- `getResolvedHeaderControls(stackId?, activeTabId?)`
 
 ### Global Tab Params
 
@@ -315,6 +321,10 @@ unsubscribe();
 - `stack:control:update`
 - `stack:control:remove`
 - `stack:control:click`
+- `tab:control:add`
+- `tab:control:update`
+- `tab:control:remove`
+- `tab:control:click`
 
 ### Event Payload Notes
 
@@ -372,6 +382,23 @@ closeAllControl.update({
 
 closeAllControl.remove();
 ```
+
+### Add an Active-Tab Header Control
+
+```js
+pane.addTabHeaderControl({
+  id: "close-all",
+  title: "Close only this tab's stack",
+  icon: "./icons/close-all.svg",
+  tabId: "editor",
+  onClick: ({ stack, layout }) => {
+    if (!stack) return;
+    layout.closeTabs(stack.tabs.map((tab) => tab.id));
+  }
+});
+```
+
+If a tab control uses the same `id` as a stack control, the tab control overrides it only while that tab is active.
 
 ### Add a New Tab
 

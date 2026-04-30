@@ -104,7 +104,28 @@ const closeAllControl = apane.addStackHeaderControl({
     }
 });
 
+apane.addStackHeaderControl({
+    id: "close-all",
+    title: "Close all tabs for editor",
+    icon: "./icons/close.svg",
+    stackId: "editor-a",
+    onClick: ({ stack, layout }) => {
+        if (!stack) return;
+        layout.closeTabs(stack.tabs.map((tab) => tab.id));
+    }
+});
+
 closeAllControl.update({ title: "Close every tab" });
+
+apane.addTabHeaderControl({
+    id: "close-all",
+    title: "Special close for this tab",
+    icon: "./icons/close.svg",
+    tabId: "index",
+    onClick: ({ tab }) => {
+        console.log("active tab override", tab?.id);
+    }
+});
 
 const unsubscribe = apane.on("tab:close", (event) => {
     console.log("closed", event.tab.id);

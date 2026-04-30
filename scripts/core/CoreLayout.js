@@ -434,6 +434,7 @@ class ApaneLayout {
         this.contentRegistry = new ContentRegistry();
         this.events = new EventBus();
         this.stackHeaderControls = new Map();
+        this.tabHeaderControls = new Map();
         this.focusedNodeId = null;
         this.cleanup = [];
         this.state = {
@@ -601,6 +602,50 @@ class ApaneLayout {
         };
     }
 
+    addTabHeaderControl({
+        id,
+        title,
+        icon = null,
+        tabId = null,
+        order = 0,
+        className = "",
+        onClick = null
+    }) {
+        if (!id || typeof id !== "string") {
+            throw new Error("addTabHeaderControl: id is required");
+        }
+
+        if (!tabId || typeof tabId !== "string") {
+            throw new Error("addTabHeaderControl: tabId is required");
+        }
+
+        const control = {
+            id,
+            title: title ?? id,
+            icon: cloneRenderableValue(icon),
+            tabId,
+            order,
+            className,
+            onClick
+        };
+        const key = this._getTabHeaderControlKey(id, tabId);
+
+        this.tabHeaderControls.set(key, control);
+        this.render();
+        this.emit("tab:control:add", {
+            type: "tab:control:add",
+            layout: this,
+            control
+        });
+
+        return {
+            id,
+            tabId,
+            remove: () => this.removeTabHeaderControl(id, tabId),
+            update: (patch) => this.updateTabHeaderControl(id, patch, tabId)
+        };
+    }
+
     updateStackHeaderControl(id, patch = {}, stackId = null) {
         const key = this._getStackHeaderControlKey(id, stackId);
         const control = this.stackHeaderControls.get(key);
@@ -624,6 +669,29 @@ class ApaneLayout {
         return true;
     }
 
+    updateTabHeaderControl(id, patch = {}, tabId) {
+        const key = this._getTabHeaderControlKey(id, tabId);
+        const control = this.tabHeaderControls.get(key);
+        if (!control) return false;
+
+        const updates = typeof patch === "function" ? patch({ ...control }, this) : patch;
+        if (!updates || typeof updates !== "object") {
+            return false;
+        }
+
+        Object.entries(updates).forEach(([field, value]) => {
+            control[field] = field === "icon" ? cloneRenderableValue(value) : value;
+        });
+
+        this.render();
+        this.emit("tab:control:update", {
+            type: "tab:control:update",
+            layout: this,
+            control
+        });
+        return true;
+    }
+
     removeStackHeaderControl(id, stackId = null) {
         const key = this._getStackHeaderControlKey(id, stackId);
         const control = this.stackHeaderControls.get(key);
@@ -639,10 +707,53 @@ class ApaneLayout {
         return true;
     }
 
+    removeTabHeaderControl(id, tabId) {
+        const key = this._getTabHeaderControlKey(id, tabId);
+        const control = this.tabHeaderControls.get(key);
+        if (!control) return false;
+
+        this.tabHeaderControls.delete(key);
+        this.render();
+        this.emit("tab:control:remove", {
+            type: "tab:control:remove",
+            layout: this,
+            control
+        });
+        return true;
+    }
+
     getStackHeaderControls(stackId = null) {
         return [...this.stackHeaderControls.values()]
             .filter((control) => control.stackId === null || control.stackId === stackId)
             .sort((a, b) => a.order - b.order);
+    }
+
+    getTabHeaderControls(tabId = null) {
+        return [...this.tabHeaderControls.values()]
+            .filter((control) => control.tabId === tabId)
+            .sort((a, b) => a.order - b.order);
+    }
+
+    getResolvedHeaderControls(stackId = null, activeTabId = null) {
+        const stackControls = this.getStackHeaderControls(stackId);
+        const tabControls = activeTabId ? this.getTabHeaderControls(activeTabId) : [];
+        const merged = new Map();
+
+        stackControls.forEach((control) => {
+            merged.set(control.id, {
+                ...control,
+                scope: "stack"
+            });
+        });
+
+        tabControls.forEach((control) => {
+            merged.set(control.id, {
+                ...control,
+                scope: "tab"
+            });
+        });
+
+        return [...merged.values()].sort((a, b) => a.order - b.order);
     }
 
     triggerStackHeaderControl(id, stackId, event) {
@@ -669,6 +780,34 @@ class ApaneLayout {
         }
 
         this.emit("stack:control:click", payload);
+        return true;
+    }
+
+    triggerTabHeaderControl(id, tabId, stackId, event) {
+        const control = this.tabHeaderControls.get(this._getTabHeaderControlKey(id, tabId));
+        if (!control) {
+            return false;
+        }
+
+        const stackEntry = stackId ? this.registry.getStackEntry(stackId) : null;
+        const tabEntry = tabId ? this.registry.getTabEntry(tabId) : null;
+        const payload = {
+            type: "tab:control:click",
+            layout: this,
+            control,
+            tabId,
+            tab: tabEntry?.tab ?? null,
+            stackId,
+            stack: stackEntry?.stack ?? null,
+            node: stackEntry?.node ?? null,
+            event
+        };
+
+        if (typeof control.onClick === "function") {
+            control.onClick(payload);
+        }
+
+        this.emit("tab:control:click", payload);
         return true;
     }
 
@@ -1115,6 +1254,10 @@ class ApaneLayout {
 
     _getStackHeaderControlKey(id, stackId = null) {
         return `${stackId ?? "*"}::${id}`;
+    }
+
+    _getTabHeaderControlKey(id, tabId) {
+        return `${tabId}::${id}`;
     }
 
     on(eventName, listener) {

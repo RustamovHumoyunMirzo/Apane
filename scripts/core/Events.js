@@ -5,11 +5,20 @@ function attachEvents(container, layout) {
         const stackControl = event.target.closest("[data-stack-control-id]");
         if (stackControl) {
             event.stopPropagation();
-            layout.triggerStackHeaderControl(
-                stackControl.dataset.stackControlId,
-                stackControl.dataset.stackId,
-                event
-            );
+            if (stackControl.dataset.controlScope === "tab") {
+                layout.triggerTabHeaderControl(
+                    stackControl.dataset.stackControlId,
+                    stackControl.dataset.tabId,
+                    stackControl.dataset.stackId,
+                    event
+                );
+            } else {
+                layout.triggerStackHeaderControl(
+                    stackControl.dataset.stackControlId,
+                    stackControl.dataset.stackId,
+                    event
+                );
+            }
             return;
         }
 

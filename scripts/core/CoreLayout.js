@@ -438,7 +438,8 @@ class ApaneLayout {
         this.focusedNodeId = null;
         this.cleanup = [];
         this.state = {
-            isDragging: false
+            isDragging: false,
+            fillRoot: null
         };
 
         this.rootElement.classList.add("apane-root");
@@ -505,6 +506,7 @@ class ApaneLayout {
     setLayout(root) {
         const previousRoot = this.root;
         this.root = root instanceof Node ? root : Node.fromJSON(root);
+        this.state.fillRoot = null;
         this.normalize();
         this.applyGlobalParams();
         this.render();
@@ -527,6 +529,7 @@ class ApaneLayout {
             this.root = nextRoot;
         }
 
+        this.state.fillRoot = null;
         this.normalize();
         this.applyGlobalParams();
         this.render();
@@ -560,6 +563,16 @@ class ApaneLayout {
 
     getTabs() {
         return [...this.registry.tabs.values()].map(({ tab }) => tab);
+    }
+
+    isFillRootActive() {
+        return Boolean(this.state.fillRoot?.enabled);
+    }
+
+    getFillRootState() {
+        return this.state.fillRoot
+            ? { ...this.state.fillRoot }
+            : null;
     }
 
     addStackHeaderControl({
@@ -1011,6 +1024,59 @@ class ApaneLayout {
             tabId,
             node: stackEntry.node,
             stack: stackEntry.stack
+        });
+        return true;
+    }
+
+    setFillRoot(stackId, enabled = true) {
+        if (!enabled) {
+            if (!this.state.fillRoot?.enabled) {
+                return false;
+            }
+
+            const snapshot = this.state.fillRoot.snapshot;
+            this.root = Node.fromJSON(snapshot.root);
+            this.state.fillRoot = null;
+            this.normalize();
+            this.applyGlobalParams();
+            this.render();
+            this.emit("layout:fill-root", {
+                type: "layout:fill-root",
+                layout: this,
+                stackId,
+                enabled: false,
+                restored: true
+            });
+            return true;
+        }
+
+        const entry = this.registry.getStackEntry(stackId);
+        if (!entry) {
+            return false;
+        }
+
+        if (this.state.fillRoot?.enabled && this.state.fillRoot.stackId === stackId) {
+            return true;
+        }
+
+        const snapshot = this.state.fillRoot?.snapshot ?? this.toJSON();
+        const filledRoot = Node.fromJSON(entry.node.toJSON());
+
+        this.root = filledRoot;
+        this.state.fillRoot = {
+            enabled: true,
+            stackId,
+            snapshot
+        };
+        this.normalize();
+        this.applyGlobalParams();
+        this.render();
+        this.emit("layout:fill-root", {
+            type: "layout:fill-root",
+            layout: this,
+            stackId,
+            enabled: true,
+            restored: false
         });
         return true;
     }

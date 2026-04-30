@@ -180,6 +180,9 @@ If a content key is missing, Apane leaves the content area blank and logs a warn
 
 - `setLayout(root)`
 - `updateLayout((root, layout) => nextRoot)`
+- `setFillRoot(stackId, enabled)`
+- `isFillRootActive()`
+- `getFillRootState()`
 - `serialize()`
 - `toJSON()`
 - `render()`
@@ -211,6 +214,7 @@ If a content key is missing, Apane leaves the content area blank and logs a warn
 ### Stack Control
 
 - `setStackActiveTab(stackId, tabId)`
+- `setFillRoot(stackId, enabled)`
 - `addStackHeaderControl(config)`
 - `updateStackHeaderControl(id, patch, stackId?)`
 - `removeStackHeaderControl(id, stackId?)`
@@ -310,6 +314,7 @@ unsubscribe();
 - `content:register`
 - `layout:set`
 - `layout:update`
+- `layout:fill-root`
 - `global:param`
 - `tab:add`
 - `tab:activate`
@@ -404,6 +409,25 @@ If a tab control uses the same `id` as a stack control, the tab control override
 
 ```js
 pane.addTab("main-stack", new Tab("logs", "Logs", "logs"));
+```
+
+### Fill One Stack to Root
+
+```js
+pane.setFillRoot("editor-a", true);
+```
+
+Restore the previous layout:
+
+```js
+pane.setFillRoot("editor-a", false);
+```
+
+Or inspect current state:
+
+```js
+pane.isFillRootActive();
+pane.getFillRootState();
 ```
 
 ### Insert a Tab at a Specific Position
